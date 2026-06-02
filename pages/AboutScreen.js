@@ -1,62 +1,121 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Image, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function AboutScreen() {
     // 1. Kumpulan State
     const [permission, requestPermission] = useCameraPermissions();
     const [isCameraOpen, setIsCameraOpen] = useState(false);
-    const [profilePhoto, setProfilePhoto] = useState(null);
+    const [mahasiswa, setMahasiswa] = useState(null);
+    const [isLoading, setIsLoading] = useState(true);
 
-    // Referensi untuk memicu jepretan kamera
     const cameraRef = useRef(null);
 
-    // Kunci unik untuk menyimpan data di memori HP
-    const STORAGE_KEY = '@profile_photo';
+    const NIM_USER = "0320240069"; // Ganti dengan NIM kamu
+    const BASE_URL = "http://10.1.12.213:8080/api/mahasiswa"; // Ganti IP kamu
 
-    // 2. Load Foto dari Memori Lokal saat halaman pertama kali dibuka
+    // 2. Load data saat pertama kali buka halaman
     useEffect(() => {
-        loadProfilePhoto();
+        fetchMahasiswa();
     }, []);
 
-    const loadProfilePhoto = async () => {
-        try {
-            const savedPhotoUri = await AsyncStorage.getItem(STORAGE_KEY);
-            if (savedPhotoUri !== null) {
-                setProfilePhoto(savedPhotoUri);
-            }
-        } catch (error) {
-            console.error("Gagal memuat foto profil", error);
-        }
-    };
-
-    // 3. Fungsi untuk Mengambil Foto
+    // 3. Fungsi ambil foto dari kamera
     const takePicture = async () => {
         if (cameraRef.current) {
             try {
-                // Jepret foto dengan kualitas rendah agar tidak membebani memori
-                const photo = await cameraRef.current.takePictureAsync({ quality: 0.5 });
-
-                // Simpan URI foto ke state
-                setProfilePhoto(photo.uri);
-
-                // Simpan URI foto ke Local Storage (AsyncStorage)
-                await AsyncStorage.setItem(STORAGE_KEY, photo.uri);
-
-                // Tutup layar kamera kembali ke profil
-                setIsCameraOpen(false);
-
-                Alert.alert("Berhasil", "Foto profil berhasil diperbarui!");
+                const photo = await cameraRef.current.takePictureAsync({ quality: 0.3 });
+                await uploadPhoto(photo.uri);
             } catch (error) {
-                Alert.alert("Error", "Gagal mengambil foto selfie.");
+                Alert.alert("Error", "Gagal mengambil foto.");
+                console.error("takePicture error:", error);
             }
         }
     };
 
-    // 4. Handle Rendering UI Kamera
+    // 4. GET data mahasiswa dari API
+    const fetchMahasiswa = async () => {
+        setIsLoading(true);
+        try {
+            const response = await fetch(`${BASE_URL}/${NIM_USER}`);
+            if (response.ok) {
+                const data = await response.json();
+                setMahasiswa(data);
+            } else if (response.status === 404) {
+                // Jawaban Tugas No.2: Handle NIM tidak ditemukan
+                Alert.alert(
+                    "Data Tidak Ditemukan",
+                    `Mahasiswa dengan NIM ${NIM_USER} belum terdaftar di server. Silakan upload foto terlebih dahulu.`
+                );
+                setMahasiswa(null);
+            } else {
+                Alert.alert("Error", `Gagal mengambil data. Status: ${response.status}`);
+            }
+        } catch (error) {
+            Alert.alert("Koneksi Gagal", "Tidak dapat terhubung ke server. Pastikan server menyala dan IP sudah benar.");
+            console.error("fetchMahasiswa error:", error);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+    
+
+    // 5. Upload foto ke API menggunakan Multipart Form Data
+    const uploadPhoto = async (uri) => {
+    setIsLoading(true);
+
+    try {
+        // Ambil file dari URI, konversi ke Blob dulu
+        const fileResponse = await fetch(uri);
+        const blob = await fileResponse.blob();
+
+        const formData = new FormData();
+        formData.append('nim', NIM_USER);
+        formData.append('nama', "Rizqa Fakhirah"); // Ganti nama kamu
+        formData.append('foto', blob, 'selfie.jpg'); // Pakai blob, bukan objek URI
+
+        const response = await fetch(`${BASE_URL}/upload`, {
+            method: 'POST',
+            body: formData,
+            // Tetap jangan set Content-Type manual
+        });
+
+        if (response.ok) {
+            Alert.alert("Sukses", "Foto profil tersinkronisasi ke Server!");
+            await fetchMahasiswa();
+        } else {
+            const errorText = await response.text();
+            Alert.alert("Upload Gagal", `Detail: ${errorText}`);
+            console.error("Upload error response:", errorText);
+        }
+    } catch (error) {
+        Alert.alert("Error", "Gagal mengunggah foto ke server.");
+        console.error("uploadPhoto error:", error);
+    } finally {
+        setIsLoading(false);
+        setIsCameraOpen(false);
+    }
+};
+
+    // 6. Tampilkan loading spinner
+    if (isLoading) {
+        return (
+            <View style={styles.container}>
+                <ActivityIndicator size="large" color="#0056b3" />
+                <Text style={styles.loadingText}>Memuat data...</Text>
+            </View>
+        );
+    }
+
+    // 7. Tampilkan UI Kamera
     if (isCameraOpen) {
-        if (!permission) return <View style={styles.container}><Text>Memuat perizinan...</Text></View>;
+        if (!permission) {
+            return (
+                <View style={styles.container}>
+                    <Text>Memuat perizinan kamera...</Text>
+                </View>
+            );
+        }
+
         if (!permission.granted) {
             return (
                 <View style={styles.container}>
@@ -75,53 +134,46 @@ export default function AboutScreen() {
             <View style={styles.container}>
                 <CameraView
                     style={StyleSheet.absoluteFillObject}
-                    facing="front" // KUNCI UTAMA: Gunakan kamera depan
+                    facing="front"
                     ref={cameraRef}
                 >
                     <View style={styles.cameraOverlay}>
-                        <View style={styles.captureContainer}>
-                            <TouchableOpacity style={styles.captureButton} onPress={takePicture}>
-                                <Text style={styles.captureButtonText}>Jepret</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.cancelButton} onPress={() => setIsCameraOpen(false)}>
-                                <Text style={styles.buttonText}>Batal</Text>
-                            </TouchableOpacity>
-                        </View>
+                        <TouchableOpacity style={styles.captureButton} onPress={takePicture}>
+                            <Text style={styles.captureButtonText}>📸 Ambil & Kirim</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => setIsCameraOpen(false)}>
+                            <Text style={styles.cancelText}>Batal</Text>
+                        </TouchableOpacity>
                     </View>
                 </CameraView>
             </View>
         );
     }
 
-    // 5. Handle Rendering UI Halaman About (Profil)
+    // 8. Tampilkan halaman profil (About)
     return (
         <View style={styles.container}>
             <View style={styles.profileCard}>
 
-                {/* Area Foto Profil */}
-                <View style={styles.imageContainer}>
-                    {profilePhoto ? (
-                        <Image source={{ uri: profilePhoto }} style={styles.profileImage} />
-                    ) : (
-                        <View style={styles.placeholderImage}>
-                            <Text style={styles.placeholderText}>Belum Ada Foto</Text>
-                        </View>
-                    )}
-                </View>
+                {/* Konversi byte[] (BLOB) dari API menjadi Base64 untuk ditampilkan di Image */}
+                <Image
+                    source={
+                        mahasiswa?.fotoMhs
+                            ? { uri: `data:image/jpeg;base64,${mahasiswa.fotoMhs}` }
+                            : { uri: 'https://i.pravatar.cc/150?img=3' } // Fallback jika foto kosong
+                    }
+                    style={styles.profileImage}
+                />
 
-                {/* Informasi Mahasiswa */}
-                <Text style={styles.nameText}>Budi Santoso</Text>
-                <Text style={styles.nimText}>NIM: 0325260031</Text>
-                <Text style={styles.programText}>Teknologi Rekayasa Perangkat Lunak</Text>
+                <Text style={styles.nameText}>{mahasiswa?.namaMhs || "Mahasiswa"}</Text>
+                <Text style={styles.nimText}>{NIM_USER}</Text>
 
-                {/* Tombol Aksi */}
-                <TouchableOpacity
-                    style={styles.button}
-                    onPress={() => setIsCameraOpen(true)}
-                >
-                    <Text style={styles.buttonText}>
-                        {profilePhoto ? "Ganti Foto Profil" : "Ambil Foto Profil"}
-                    </Text>
+                <TouchableOpacity style={styles.button} onPress={() => setIsCameraOpen(true)}>
+                    <Text style={styles.buttonText}>Ganti Foto Selfie</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.buttonRefresh} onPress={fetchMahasiswa}>
+                    <Text style={styles.buttonText}>🔄 Refresh Data</Text>
                 </TouchableOpacity>
 
             </View>
@@ -129,7 +181,7 @@ export default function AboutScreen() {
     );
 }
 
-// 6. Styling Komponen
+// 9. Styling
 const styles = StyleSheet.create({
     container: {
         flex: 1,
@@ -137,73 +189,60 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
     },
-    // --- Styles untuk Halaman Profil ---
+    loadingText: {
+        marginTop: 10,
+        color: '#555',
+        fontSize: 14,
+    },
     profileCard: {
         backgroundColor: 'white',
         width: '85%',
         padding: 30,
         borderRadius: 20,
         alignItems: 'center',
-        elevation: 5, // Shadow untuk Android
-        shadowColor: '#000', // Shadow untuk iOS
-        shadowOpacity: 0.2,
-        shadowRadius: 10,
-    },
-    imageContainer: {
-        marginBottom: 20,
+        elevation: 5,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
     },
     profileImage: {
         width: 150,
         height: 150,
         borderRadius: 75,
-        borderWidth: 3,
+        marginBottom: 20,
+        borderWidth: 2,
         borderColor: '#0056b3',
-    },
-    placeholderImage: {
-        width: 150,
-        height: 150,
-        borderRadius: 75,
-        backgroundColor: '#e9ecef',
-        justifyContent: 'center',
-        alignItems: 'center',
-        borderWidth: 3,
-        borderColor: '#ced4da',
-        borderStyle: 'dashed',
-    },
-    placeholderText: {
-        color: '#6c757d',
-        fontWeight: 'bold',
+        backgroundColor: '#e0e0e0',
     },
     nameText: {
-        fontSize: 22,
+        fontSize: 20,
         fontWeight: 'bold',
-        color: '#333',
-        marginBottom: 5,
+        marginBottom: 4,
     },
     nimText: {
         fontSize: 16,
-        color: '#666',
-        marginBottom: 5,
-    },
-    programText: {
-        fontSize: 14,
-        color: '#0056b3',
-        fontWeight: 'bold',
-        marginBottom: 25,
-        textAlign: 'center',
+        color: 'gray',
+        marginBottom: 20,
     },
     button: {
         backgroundColor: '#0056b3',
-        paddingVertical: 12,
-        paddingHorizontal: 25,
+        padding: 12,
+        borderRadius: 10,
+        width: '100%',
+        alignItems: 'center',
+        marginBottom: 10,
+    },
+    buttonRefresh: {
+        backgroundColor: '#28a745',
+        padding: 12,
         borderRadius: 10,
         width: '100%',
         alignItems: 'center',
     },
     buttonDanger: {
         backgroundColor: '#dc3545',
-        paddingVertical: 12,
-        paddingHorizontal: 25,
+        padding: 12,
         borderRadius: 10,
         width: '100%',
         alignItems: 'center',
@@ -212,41 +251,32 @@ const styles = StyleSheet.create({
     buttonText: {
         color: 'white',
         fontWeight: 'bold',
+    },
+    cameraOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+    },
+    captureButton: {
+        backgroundColor: 'white',
+        padding: 15,
+        borderRadius: 30,
+        marginBottom: 20,
+        paddingHorizontal: 30,
+    },
+    captureButtonText: {
+        fontWeight: 'bold',
+        fontSize: 16,
+    },
+    cancelText: {
+        color: 'white',
+        marginBottom: 30,
         fontSize: 16,
     },
     infoText: {
         textAlign: 'center',
         marginBottom: 20,
-        fontSize: 16,
-    },
-    // --- Styles untuk Layar Kamera ---
-    cameraOverlay: {
-        flex: 1,
-        backgroundColor: 'transparent',
-        justifyContent: 'flex-end',
-    },
-    captureContainer: {
-        flexDirection: 'row',
-        justifyContent: 'space-evenly',
-        alignItems: 'center',
-        marginBottom: 40,
-    },
-    captureButton: {
-        backgroundColor: 'white',
-        paddingVertical: 15,
-        paddingHorizontal: 30,
-        borderRadius: 30,
-        elevation: 5,
-    },
-    captureButtonText: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: 'black',
-    },
-    cancelButton: {
-        backgroundColor: 'rgba(0,0,0,0.6)',
-        paddingVertical: 15,
-        paddingHorizontal: 30,
-        borderRadius: 30,
+        paddingHorizontal: 20,
+        fontSize: 15,
     },
 });
